@@ -536,10 +536,10 @@ Inductive init : class_state -> topLvl -> class_state -> option stmt -> option s
     init cs (classVarDecl x e) (update_gs cs x v) None None
 | I_SignalDecl : forall cs sig params,
     signal_store cs sig = None ->
-    init cs (signalDecl sig params) (update_signal_store cs sig params) None None
+    init cs (signalDecl sig params) (update_signal_store cs sig (map fst params)) None None
 | I_MethodDecl : forall cs f params ret body,
     method_store cs f = None ->
-    init cs (methodDecl f params ret body) (update_method_store cs f params ret body) None None
+    init cs (methodDecl f params ret body) (update_method_store cs f (map fst params) (option_map fst ret) body) None None
 | I_ReadyDecl : forall cs s,
     init cs (readyDecl s) cs (Some s) None
 | I_ProcessDecl : forall cs s,
