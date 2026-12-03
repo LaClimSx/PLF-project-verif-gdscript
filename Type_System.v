@@ -118,6 +118,14 @@ Inductive ret_target_typ : global_c -> local_c -> ret_target -> typ -> local_c -
    index in this list *)
 Definition world_c := list global_c.
 
+Fixpoint is_source (s : stmt) : bool :=
+  match s with
+  | endScope _ | frame _ _ _ | retFrame _ _ _ _ => false
+  | sequence s1 s2 | ifThenElse _ s1 s2 => is_source s1 && is_source s2
+  | whileLoop _ s1 => is_source s1
+  | _ => true
+  end.
+
 (* Statement typing: W, c, Γ |- s ⊣ Γ'
    s is code running in the context of class c (as in step w c val s ...).
    The context of the current class is nth_error W c. *)
@@ -145,11 +153,14 @@ Inductive stmt_typ: world_c -> nat -> local_c -> stmt -> local_c -> Prop :=
       expr_typ gc lc e TBool ->
       stmt_typ W c lc s1 lc1 ->
       stmt_typ W c lc s2 lc2 ->
+      is_source s1 = true ->
+      is_source s2 = true ->
       stmt_typ W c lc (ifThenElse e s1 s2) lc
   | T_WHILE: forall W c gc lc e s lc',
       nth_error W c = Some gc ->
       expr_typ gc lc e TBool ->
       stmt_typ W c lc s lc' ->
+      is_source s = true ->
       stmt_typ W c lc (whileLoop e s) lc
   | T_SEQ: forall W c lc s1 s2 lc1 lc2,
       stmt_typ W c lc s1 lc1 ->
