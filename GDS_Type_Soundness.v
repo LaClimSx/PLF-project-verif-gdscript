@@ -2,6 +2,7 @@ Require Import GDS_Type_System.
 Require Import GDS_Inductive.
 From Stdlib Require Import List.
 From Stdlib Require Import FunctionalExtensionality.
+From Stdlib Require Import Lia.
 
 (* Progress for a statements*)
 
@@ -1117,25 +1118,65 @@ Lemma stmt_typ_class_irrel : forall W c c' lc s lc',
   nth_error W c = nth_error W c' ->
   stmt_typ W c' lc s lc'.
 Proof.
-Admitted.
+  intros W c c' lc s lc' Ht. revert c'.
+  induction Ht; intros c' Hc;
+  (* every premise about class c becomes a premise about class c' *)
+  repeat match goal with H : nth_error W c = Some _ |- _ => rewrite Hc in H end.
+  - apply T_PASS.
+  - eapply T_VARDECL; eauto.
+  - eapply T_ASSIGN_L; eauto.
+  - eapply T_ASSIGN_G; eauto.
+  - eapply T_IF; eauto.
+  - eapply T_WHILE; eauto.
+  - eapply T_SEQ; eauto.
+  - eapply T_AWAIT; eauto.
+  - eapply T_CALL; eauto.
+  - eapply T_ASSIGNCALL_L; eauto.
+  - eapply T_ASSIGNCALL_G; eauto.
+  - eapply T_DECLCALL; eauto.
+  - eapply T_BIND; eauto.
+  - eapply T_EMIT; eauto.
+  - apply T_ENDSCOPE.
+  - eapply T_FRAME; eauto.
+  - eapply T_RETFRAME; eauto.
+Qed.
 
 Lemma class_store_typ_at_typ : forall W i cs gc,
   nth_error W i = Some gc ->
   class_store_typ_at W i cs gc ->
   class_store_typ W cs gc.
 Proof.
-Admitted.
+  intros W i cs gc Hi (C1 & C2 & C3 & C4 & C5 & C6 & C7 & C8).
+  split; [exact C1|]. split; [exact C2|]. split; [exact C3|].
+  split; [exact C4|]. split; [exact C5|]. split; [exact C6|].
+  split; [|exact C8].
+  (* bodies are typed in class i, hence in any class c with the same context *)
+  intros f params ret body typs p c Hm Hmt Hc.
+  destruct (C7 _ _ _ _ _ _ Hm Hmt) as (lcb & Hb & Hr).
+  exists lcb. split; [|exact Hr].
+  eapply stmt_typ_class_irrel; [exact Hb|]. rewrite Hi, Hc. reflexivity.
+Qed.
 
 Lemma class_store_typ_at_empty : forall W i,
   class_store_typ_at W i empty_cs empty_global_c.
 Proof.
-Admitted.
+  intros W i.
+  split; [exact local_store_typ_empty_empty|].
+  split; [intro; tauto|].
+  split; [intros; simpl in *; discriminate|].
+  split; [intro; tauto|].
+  split; [intros; simpl in *; discriminate|].
+  split; [intros; simpl in *; contradiction|].
+  split; [intros; simpl in *; discriminate|].
+  intros; simpl in *; contradiction.
+Qed.
 
 (* init stores map fst ps, the context stores map snd ps *)
 Lemma combine_fst_snd : forall (ps : list (String.string * typ)),
   combine (map fst ps) (map snd ps) = ps.
 Proof.
-Admitted.
+  induction ps as [|[x t] ps IH]; simpl; [reflexivity | rewrite IH; reflexivity].
+Qed.
 
 (* expr_progress only needs the global store to be typed (class variable
    initializers are evaluated while the class is being built) *)
@@ -1145,12 +1186,79 @@ Lemma expr_progress_globals : forall cs gc val lc e t,
   expr_typ gc lc e t ->
   exists v, eval_expr cs val e v /\ value_typing v t.
 Proof.
-Admitted.
+  intros cs gc val lc e t Hg [Hdom Hty] He.
+  induction He.
+  - eexists; split; constructor.
+  - eexists; split; constructor.
+  - (* local variable *)
+    destruct (val x) as [v|] eqn:E.
+    + exists v. split; [constructor; assumption | eapply Hty; eauto].
+    + apply Hdom in E. congruence.
+  - (* class variable *)
+    assert (Ex : val x = None) by (apply Hdom; assumption).
+    destruct Hg as [Hgdom Hgty].
+    destruct (global_store cs x) as [v|] eqn:E.
+    + exists v. split; [apply VarLookupGlobal; assumption | eapply Hgty; eauto].
+    + apply Hgdom in E. congruence.
+  - (* binop *)
+    destruct (IHHe1 Hg Hdom Hty) as [v1 [Ev1 Tv1]]. destruct (IHHe2 Hg Hdom Hty) as [v2 [Ev2 Tv2]].
+    destruct (op_requirement _ _ _ _ _ _ H Tv1 Tv2) as [v [Hop Tv]].
+    exists v. split; [econstructor; eauto | assumption].
+Qed.
 
-(* One class. At most one ready / process: merge_opt never fails *)
+(* init never touches the signal bindings *)
+Lemma init_bindings : forall cs t cs' r p,
+  init cs t cs' r p ->
+  signal_bindings cs' = signal_bindings cs.
+Proof.
+  induction 1; try reflexivity. congruence.
+Qed.
+
+(* merge_opt succeeds when the two parts declare at most one body in total *)
+Lemma merge_opt_ok : forall (o1 o2 : option stmt) n1 n2,
+  (o1 = None <-> n1 = 0) ->
+  (o2 = None <-> n2 = 0) ->
+  n1 + n2 <= 1 ->
+  exists o, merge_opt o1 o2 = Some o /\ (o = None <-> n1 + n2 = 0).
+Proof.
+  intros [s1|] [s2|] n1 n2 H1 H2 Hn; simpl.
+  - (* both declare one: impossible *)
+    exfalso.
+    assert (n1 <> 0) by (intro E; apply H1 in E; discriminate).
+    assert (n2 <> 0) by (intro E; apply H2 in E; discriminate).
+    lia.
+  - exists (Some s1). split; [reflexivity|].
+    assert (n1 <> 0) by (intro E; apply H1 in E; discriminate).
+    split; [discriminate | lia].
+  - exists (Some s2). split; [reflexivity|].
+    assert (n2 <> 0) by (intro E; apply H2 in E; discriminate).
+    split; [discriminate | lia].
+  - exists None. split; [reflexivity|].
+    assert (n1 = 0) by (apply H1; reflexivity).
+    assert (n2 = 0) by (apply H2; reflexivity).
+    split; [lia | reflexivity].
+Qed.
+
+Lemma merge_opt_typ : forall W i o1 o2 o,
+  opt_body_typ W i o1 ->
+  opt_body_typ W i o2 ->
+  merge_opt o1 o2 = Some o ->
+  opt_body_typ W i o.
+Proof.
+  intros W i [s1|] [s2|] o H1 H2 Hm; simpl in Hm; inversion Hm; subst; assumption.
+Qed.
+
+Lemma opt_body_typ_none : forall W i, opt_body_typ W i None.
+Proof.
+  intros W i b Hb. discriminate.
+Qed.
+
+(* One class. At most one ready / process: merge_opt never fails.
+   The class has no signal binding yet (init never creates any). *)
 Lemma init_typ : forall W i gc t gc' cs,
   toplvl_typ W i gc t gc' ->
   class_store_typ_at W i cs gc ->
+  (forall sig, signal_bindings cs sig = None) ->
   nb_ready t <= 1 ->
   nb_prog t <= 1 ->
   exists cs' r p,
@@ -1161,7 +1269,112 @@ Lemma init_typ : forall W i gc t gc' cs,
     /\ opt_body_typ W i r
     /\ opt_body_typ W i p.
 Proof.
-Admitted.
+  intros W i gc t gc' cs Ht. revert cs.
+  induction Ht; intros cs Hcs Hb Hr Hp; simpl in Hr, Hp.
+  - (* skip *)
+    exists cs, None, None.
+    split; [constructor|]. split; [exact Hcs|].
+    split; [split; reflexivity|]. split; [split; reflexivity|].
+    split; apply opt_body_typ_none.
+  - (* class variable: its initializer evaluates to a value of its type *)
+    destruct Hcs as (C1 & C2 & C3 & C4 & C5 & C6 & C7 & C8).
+    destruct (expr_progress_globals cs gc Valuation.empty Valuation.empty e t
+                C1 local_store_typ_empty_empty H0) as [v [Hev Hvt]].
+    exists (update_gs cs x v), None, None.
+    split; [apply I_ClassVarDecl; [apply (proj1 C1); exact H | exact Hev]|].
+    split.
+    + unfold update_gs, update_varsc_store.
+      split; [apply local_store_typ_update; assumption|].
+      split; [exact C2|]. split; [exact C3|]. split; [exact C4|].
+      split; [exact C5|]. split; [exact C6|]. split; [exact C7 | exact C8].
+    + split; [split; reflexivity|]. split; [split; reflexivity|].
+      split; apply opt_body_typ_none.
+  - (* signal *)
+    destruct Hcs as (C1 & C2 & C3 & C4 & C5 & C6 & C7 & C8).
+    exists (update_signal_store cs sig (map fst ps)), None, None.
+    split; [apply I_SignalDecl; apply (C4 sig); exact H|].
+    split.
+    + unfold update_signal_store, update_sigc_store.
+      split; [exact C1|]. split; [exact C2|]. split; [exact C3|].
+      split.
+      { intro sig'. cbn. unfold Valuation.t_update.
+        destruct (String.eqb sig sig'); [split; discriminate | apply C4]. }
+      split.
+      { intros sig' params typs Hs Hst. cbn in Hs, Hst. unfold Valuation.t_update in Hs, Hst.
+        destruct (String.eqb sig sig').
+        - inversion Hs; inversion Hst; subst. rewrite !length_map. reflexivity.
+        - eapply C5; eauto. }
+      split.
+      { intros sig' typs classn meth Hsig Hin. cbn in Hsig, Hin.
+        (* no binding exists yet *)
+        rewrite Hb in Hin. destruct Hin. }
+      split; [exact C7 | exact C8].
+    + split; [split; reflexivity|]. split; [split; reflexivity|].
+      split; apply opt_body_typ_none.
+  - (* method: its body is typed from the parameters' context *)
+    destruct Hcs as (C1 & C2 & C3 & C4 & C5 & C6 & C7 & C8).
+    exists (update_method_store cs f (map fst ps) (option_map fst rho) s), None, None.
+    split; [apply I_MethodDecl; apply (C2 f); exact H|].
+    split.
+    + unfold update_method_store, update_methc_store.
+      split; [exact C1|].
+      split.
+      { intro f'. cbn. unfold Valuation.t_update.
+        destruct (String.eqb f f'); [split; discriminate | apply C2]. }
+      split.
+      { intros f' params ret body typs p Hm Hmt. cbn in Hm, Hmt.
+        unfold Valuation.t_update in Hm, Hmt.
+        destruct (String.eqb f f').
+        - inversion Hm; inversion Hmt; subst. split; [rewrite !length_map|]; reflexivity.
+        - eapply C3; eauto. }
+      split; [exact C4|]. split; [exact C5|]. split; [exact C6|].
+      split; [|exact C8].
+      intros f' params ret body typs p Hm Hmt. cbn in Hm, Hmt.
+      unfold Valuation.t_update in Hm, Hmt.
+      destruct (String.eqb f f').
+      * inversion Hm; inversion Hmt; subst.
+        exists lc'. rewrite combine_fst_snd. split; assumption.
+      * eapply C7; eauto.
+    + split; [split; reflexivity|]. split; [split; reflexivity|].
+      split; apply opt_body_typ_none.
+  - (* ready *)
+    exists cs, (Some s), None.
+    split; [constructor|]. split; [exact Hcs|].
+    split; [split; discriminate|]. split; [split; reflexivity|].
+    split; [|apply opt_body_typ_none].
+    intros b Hs. inversion Hs; subst. eauto.
+  - (* process *)
+    exists cs, None, (Some s).
+    split; [constructor|]. split; [exact Hcs|].
+    split; [split; reflexivity|]. split; [split; discriminate|].
+    split; [apply opt_body_typ_none|].
+    intros b Hs. inversion Hs; subst. eauto.
+  - (* t1; t2: t1 then t2, and their ready / process are merged *)
+    destruct (IHHt1 cs Hcs Hb ltac:(lia) ltac:(lia))
+      as (cs1 & r1 & p1 & Hi1 & Hc1 & Hr1 & Hp1 & Hbr1 & Hbp1).
+    assert (Hb1 : forall sig, signal_bindings cs1 sig = None).
+    { rewrite (init_bindings _ _ _ _ _ Hi1). exact Hb. }
+    destruct (IHHt2 cs1 Hc1 Hb1 ltac:(lia) ltac:(lia))
+      as (cs2 & r2 & p2 & Hi2 & Hc2 & Hr2 & Hp2 & Hbr2 & Hbp2).
+    destruct (merge_opt_ok r1 r2 _ _ Hr1 Hr2 Hr) as (r & Hmr & Hr').
+    destruct (merge_opt_ok p1 p2 _ _ Hp1 Hp2 Hp) as (p & Hmp & Hp').
+    exists cs2, r, p.
+    split; [eapply I_Seq; eauto|]. split; [exact Hc2|].
+    split; [exact Hr'|]. split; [exact Hp'|].
+    split.
+    + eapply merge_opt_typ; [exact Hbr1 | exact Hbr2 | exact Hmr].
+    + eapply merge_opt_typ; [exact Hbp1 | exact Hbp2 | exact Hmp].
+Qed.
+
+(* skipn i W = gc :: gcs: gc is the i-th context, gcs the following ones *)
+Lemma skipn_cons_nth : forall {A} (l : list A) i x xs,
+  skipn i l = x :: xs ->
+  nth_error l i = Some x /\ skipn (S i) l = xs.
+Proof.
+  induction l as [|a l IH]; intros i x xs H; destruct i; simpl in *; try discriminate.
+  - inversion H; subst. split; reflexivity.
+  - apply IH. exact H.
+Qed.
 
 (* Classes i, i+1, ... ; gcs are the contexts of W from index i *)
 Lemma init_all_typ : forall W i ts gcs,
@@ -1173,7 +1386,21 @@ Lemma init_all_typ : forall W i ts gcs,
     /\ bodies_typ W i readys
     /\ bodies_typ W i processes.
 Proof.
-Admitted.
+  intros W i ts gcs Hct. induction Hct; intros Hskip.
+  - exists nil, nil, nil.
+    split; [constructor|]. split; [constructor|]. split; exact I.
+  - destruct (skipn_cons_nth _ _ _ _ Hskip) as [Hi Hs].
+    (* class i, initialized from the empty state *)
+    destruct (init_typ W i empty_global_c t gc empty_cs H (class_store_typ_at_empty W i)
+                (fun _ => eq_refl) H1 H0)
+      as (cs & r & p & Hinit & Hcs & _ & _ & Hr & Hp).
+    (* the following classes *)
+    destruct (IHHct Hs) as (w & readys & processes & Hia & Hw & Hbr & Hbp).
+    exists (cs :: w), (r :: readys), (p :: processes).
+    split; [constructor; assumption|].
+    split; [constructor; [eapply class_store_typ_at_typ; eauto | exact Hw]|].
+    split; split; assumption.
+Qed.
 
 (* The initial configuration of a well-typed program is well typed *)
 Lemma initial_config_typ : forall W w readys n,
@@ -1181,7 +1408,10 @@ Lemma initial_config_typ : forall W w readys n,
   bodies_typ W 0 readys ->
   config_typ W {| c_world := w; c_code := class_frames 0 readys; c_frames := n |}.
 Proof.
-Admitted.
+  intros W w readys n Hw Hr.
+  split; [exact Hw|]. split; [apply class_frames_top_code|].
+  exists Valuation.empty. apply class_frames_typ. exact Hr.
+Qed.
 
 
  (*Ultimate goal: a well_typed program always finihes initialization, 
@@ -1195,6 +1425,11 @@ Theorem GDS_type_soundness : forall ts n,
       (c_code cfg' = pass /\ c_frames cfg' = 0)
       \/ exists cfg'', pstep processes cfg' cfg''.
 Proof.
-Admitted.
-    
-
+  intros ts n [W Hct].
+  destruct (init_all_typ W 0 ts W Hct eq_refl)
+    as (w & readys & processes & Hia & Hw & Hbr & Hbp).
+  exists w, readys, processes. split; [exact Hia|].
+  intros cfg' Hm.
+  eapply Program_Safety; [exact Hbp | | exact Hm].
+  apply initial_config_typ; [exact Hw | exact Hbr].
+Qed.
