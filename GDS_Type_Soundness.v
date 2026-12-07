@@ -531,6 +531,255 @@ Proof.
     * discriminate.
 Qed.
 
+(* ------------------------------------------------------------------ *)
+(* Helper lemmas for Statement_Preservation                            *)
+(* ------------------------------------------------------------------ *)
+
+(* S_RetDone: ret_stmt t v is an assign / varDecl of the value v, seen as
+   an expression, which has the type of v *)
+Lemma value_to_expr_typ : forall gc lc v t,
+  value_typing v t ->
+  expr_typ gc lc (value_to_expr v) t.
+Proof.
+  induction 1; simpl; constructor.
+Qed.
+
+(* S_EndScope: removing the same variables from the store and from the
+   context keeps them matching *)
+Lemma local_store_typ_remove : forall val lc xs,
+  local_store_typ val lc ->
+  local_store_typ (remove_vars xs val) (remove_varl xs lc).
+Proof.
+  intros val lc xs [Hdom Hty]. unfold remove_vars, remove_varl. split.
+  - intro x. destruct (existsb (String.eqb x) xs); [tauto | apply Hdom].
+  - intros x v t. destruct (existsb (String.eqb x) xs).
+    + intros; discriminate.
+    + apply Hty.
+Qed.
+
+(* S_FrameAwait: the continuation saved by an await is typed like the
+   frame's code (await does not change the context) *)
+Lemma head_await_typ : forall W c lc s lc' sig n k,
+  stmt_typ W c lc s lc' ->
+  head_await s = Some (sig, n, k) ->
+  stmt_typ W c lc k lc'.
+Proof.
+  intros W c lc s lc' sig n k Ht. revert sig n k.
+  induction Ht; intros sig' n' k' Hh; simpl in Hh; try discriminate.
+  - (* sequence: the await is at the head of s1 *)
+    destruct (head_await s1) as [[[sig1 n1] k1]|] eqn:E; [|discriminate].
+    inversion Hh; subst.
+    eapply T_SEQ; [eapply IHHt1; reflexivity | exact Ht2].
+  - (* await itself: the continuation is pass *)
+    inversion Hh; subst. apply T_PASS.
+Qed.
+
+(* na is kept by the code a step produces (needed for T_RETFRAME) *)
+Lemma method_frames_na : forall wr ms vs calls,
+  method_frames wr ms vs = Some calls ->
+  na calls = true.
+Proof.
+  intros wr ms. induction ms as [|[cm m] ms IH]; intros vs calls H; simpl in H.
+  - inversion H; reflexivity.
+  - destruct (nth_error wr cm) as [csm|]; [|discriminate].
+    destruct (method_store csm m) as [[[params ret] body]|]; [|discriminate].
+    destruct (method_frames wr ms vs) as [rest|] eqn:E; [|discriminate].
+    destruct (bind_args params vs); [|discriminate].
+    inversion H; subst. simpl. eapply IH; eauto.
+Qed.
+
+Lemma waiting_frames_na : forall ws,
+  na (waiting_frames ws) = true.
+Proof.
+  induction ws as [|[[ck k] valk] ws IH]; [reflexivity|].
+  unfold waiting_frames in *. simpl. exact IH.
+Qed.
+
+Lemma na_step : forall w c val s w' val' s',
+  step w c val s w' val' s' ->
+  na s = true ->
+  na s' = true.
+Proof.
+  induction 1; intros Hna; simpl in *;
+  repeat match goal with H : andb _ _ = true |- _ => apply andb_prop in H; destruct H end;
+  try reflexivity.
+  - (* S_SeqPass *) assumption.
+  - (* S_Seq *) apply andb_true_intro; split; auto.
+  - (* S_IfT *) rewrite Bool.andb_true_r; assumption.
+  - (* S_IfF *) rewrite Bool.andb_true_r; assumption.
+  - (* S_WhileT *) rewrite Bool.andb_true_r, Hna; reflexivity.
+  - (* S_RetDone *) destruct t; reflexivity.
+  - (* S_Emit *)
+    match goal with Hm : method_frames _ _ _ = Some calls |- _ =>
+      rewrite (method_frames_na _ _ _ _ Hm) end.
+    apply waiting_frames_na.
+Qed.
+
+(* Updates of a class state that keep it typed *)
+
+(* S_FrameAwait: storing a well-typed continuation *)
+Lemma class_store_typ_waiting : forall W cs gc sig ck k valk lck lck',
+  class_store_typ W cs gc ->
+  local_store_typ valk lck ->
+  stmt_typ W ck lck k lck' ->
+  class_store_typ W (update_waiting_bodies cs sig (ck, k, valk)) gc.
+Proof.
+  intros W cs gc sig ck k valk lck lck' Hcs Hv Hk.
+  destruct Hcs as (H1 & H2 & H3 & H4 & H5 & H6 & H7 & H8).
+  unfold update_waiting_bodies.
+  split; [exact H1|]. split; [exact H2|]. split; [exact H3|].
+  split; [exact H4|]. split; [exact H5|]. split; [exact H6|]. split; [exact H7|].
+  (* only the waiting bodies changed *)
+  intros sig' ck' k' valk' Hin. cbn in Hin.
+  unfold Valuation.t_update in Hin.
+  destruct (String.eqb sig sig') eqn:E.
+  - (* the updated signal: old bodies ++ [new body] *)
+    apply String.eqb_eq in E; subst sig'.
+    cbn in Hin. apply in_app_or in Hin. destruct Hin as [Hin | Hin].
+    + eapply H8. exact Hin.
+    + destruct Hin as [Heq | []]. inversion Heq; subst. eauto.
+  - eapply H8. exact Hin.
+Qed.
+
+(* S_Bind: binding a method whose parameter types are the signal's *)
+Lemma class_store_typ_bind : forall W cs gc sig tys cm f gcm p,
+  class_store_typ W cs gc ->
+  sigc_store gc sig = Some tys ->
+  nth_error W cm = Some gcm ->
+  methc_store gcm f = Some (tys, p) ->
+  class_store_typ W (update_signal_bindings cs sig (cm, f)) gc.
+Proof.
+  intros W cs gc sig tys cm f gcm p Hcs Hsig Hnth Hmeth.
+  destruct Hcs as (H1 & H2 & H3 & H4 & H5 & H6 & H7 & H8).
+  unfold update_signal_bindings.
+  split; [exact H1|]. split; [exact H2|]. split; [exact H3|].
+  split; [exact H4|]. split; [exact H5|].
+  split; [|split; [exact H7 | exact H8]].
+  (* only the bindings changed *)
+  intros sig' typs classn meth Hsig' Hin. cbn in Hin.
+  unfold Valuation.t_update in Hin.
+  destruct (String.eqb sig sig') eqn:E.
+  - (* the updated signal: old bindings ++ [(cm, f)] *)
+    apply String.eqb_eq in E; subst sig'.
+    rewrite Hsig in Hsig'. inversion Hsig'; subst typs.
+    cbn in Hin. apply in_app_or in Hin. destruct Hin as [Hin | Hin].
+    + eapply H6; eauto.
+    + destruct Hin as [Heq | []]. inversion Heq; subst. eauto.
+  - eapply H6; eauto.
+Qed.
+
+(* S_Emit: emptying the waiting list of a signal *)
+Lemma class_store_typ_clear : forall W cs gc sig,
+  class_store_typ W cs gc ->
+  class_store_typ W (clear_waiting_bodies cs sig) gc.
+Proof.
+  intros W cs gc sig Hcs.
+  destruct Hcs as (H1 & H2 & H3 & H4 & H5 & H6 & H7 & H8).
+  unfold clear_waiting_bodies.
+  split; [exact H1|]. split; [exact H2|]. split; [exact H3|].
+  split; [exact H4|]. split; [exact H5|]. split; [exact H6|]. split; [exact H7|].
+  intros sig' ck k valk Hin. cbn in Hin.
+  unfold Valuation.t_update in Hin.
+  destruct (String.eqb sig sig').
+  - (* the cleared signal: no body is waiting *)
+    destruct Hin.
+  - eapply H8. exact Hin.
+Qed.
+
+(* Replacing class c by a class state still typed by its context *)
+Lemma world_store_typ_replace : forall W wr c gc cs',
+  world_store_typ wr W ->
+  nth_error W c = Some gc ->
+  class_store_typ W cs' gc ->
+  world_store_typ (replace_nth wr c cs') W.
+Proof.
+  unfold world_store_typ. intros. eapply Forall2_replace_nth; eauto.
+Qed.
+
+(* S_Emit: the frames of the bound methods are typed (and change nothing
+   in the outer context) *)
+Lemma method_frames_typ : forall W wr ms vs tys calls c lc,
+  world_store_typ wr W ->
+  Forall2 value_typing vs tys ->
+  (forall cm m, In (cm, m) ms ->
+     exists gcm p, nth_error W cm = Some gcm /\ methc_store gcm m = Some (tys, p)) ->
+  method_frames wr ms vs = Some calls ->
+  stmt_typ W c lc calls lc.
+Proof.
+  intros W wr ms vs tys calls c lc Hw Hvs Hin.
+  revert calls. induction ms as [|[cm m] ms IH]; intros calls Hmf; simpl in Hmf.
+  - inversion Hmf; subst. apply T_PASS.
+  - (* the method m of class cm exists, with parameter types tys *)
+    destruct (Hin cm m (or_introl eq_refl)) as (gcm & p & Hnth & Hmeth).
+    destruct (world_lookup _ _ _ _ Hw Hnth) as (csm & Hcsm & Hcs).
+    rewrite Hcsm in Hmf.
+    destruct (method_store csm m) as [[[params ret] body]|] eqn:Hms; [|discriminate].
+    destruct (method_frames wr ms vs) as [rest|] eqn:E; [|discriminate].
+    destruct (bind_args params vs) as [valf|] eqn:Hb; [|discriminate].
+    inversion Hmf; subst.
+    eapply T_SEQ.
+    + (* frame cm valf body: the body is typed from the parameters' context *)
+      pose proof Hcs as (_ & _ & _ & _ & _ & _ & Hbody & _).
+      destruct (Hbody m params ret body tys p cm Hms Hmeth Hnth) as (lcb & Hbt & _).
+      eapply T_FRAME; [eapply bind_args_typ; eauto | exact Hbt].
+    + (* the other bound methods *)
+      apply IH; [|reflexivity].
+      intros cm' m' Hin'. apply Hin. right. exact Hin'.
+Qed.
+
+(* S_Emit: the frames of the woken bodies are typed *)
+Lemma waiting_frames_typ : forall W ws c lc,
+  (forall ck k valk, In (ck, k, valk) ws ->
+     exists lck lck', local_store_typ valk lck /\ stmt_typ W ck lck k lck') ->
+  stmt_typ W c lc (waiting_frames ws) lc.
+Proof.
+  intros W ws c lc. induction ws as [|[[ck k] valk] ws IH]; intros Hws.
+  - apply T_PASS.
+  - unfold waiting_frames in *. simpl. eapply T_SEQ.
+    + destruct (Hws ck k valk (or_introl eq_refl)) as (lck & lck' & Hv & Ht).
+      eapply T_FRAME; eauto.
+    + apply IH. intros ck' k' valk' Hin. apply Hws. right. exact Hin.
+Qed.
+
+(* The class state at index c is typed by the context at index c *)
+Lemma world_lookup_eq : forall W wr c gc cs,
+  world_store_typ wr W ->
+  nth_error W c = Some gc ->
+  nth_error wr c = Some cs ->
+  class_store_typ W cs gc.
+Proof.
+  intros. destruct (world_lookup _ _ _ _ H H0) as (cs' & Hc & Hcls).
+  rewrite H1 in Hc. inversion Hc; subst. exact Hcls.
+Qed.
+
+(* Calls (S_Call, S_AssignCall, S_DeclCall): the callee's return variable
+   matches its declared type, and its body is typed from the store the
+   call builds *)
+Lemma call_body_typ : forall W wr c gc cs f tys p params ret body vs valf lc v args,
+  world_store_typ wr W ->
+  nth_error W c = Some gc ->
+  nth_error wr c = Some cs ->
+  methc_store gc f = Some (tys, p) ->
+  method_store cs f = Some (params, ret, body) ->
+  local_store_typ v lc ->
+  Forall2 (expr_typ gc lc) args tys ->
+  Forall2 (eval_expr cs v) args vs ->
+  bind_args params vs = Some valf ->
+  ret = option_map fst p
+  /\ exists lcb, local_store_typ valf (params_ctx (combine params tys))
+       /\ stmt_typ W c (params_ctx (combine params tys)) body lcb
+       /\ retok p lcb body.
+Proof.
+  intros.
+  assert (Hcls : class_store_typ W cs gc) by (eapply world_lookup_eq; eauto).
+  pose proof Hcls as (_ & _ & Hlen & _ & _ & _ & Hbody & _).
+  destruct (Hlen _ _ _ _ _ _ H3 H2) as [_ Hret].
+  destruct (Hbody _ _ _ _ _ _ c H3 H2 H0) as (lcb & Hbt & Hrok).
+  split; [exact Hret|]. exists lcb. split; [|split; assumption].
+  eapply bind_args_typ; eauto. eapply exprs_preservation; eauto.
+Qed.
+
+
 Theorem Statement_Preservation:
   forall (w: world_c) (wr wr': world) (l l': local_c) (st st': stmt) (n: nat) (v v': valuation),
   world_store_typ wr w -> 
@@ -617,25 +866,335 @@ Proof.
     * eapply bind_args_typ; eauto.
       eapply exprs_preservation; eauto.
     * eauto.
-   Admitted.
+  - (* T_ASSIGNCALL_L: x <- f(args), x local *)
+    inversion H5; subst.
+    split; [assumption|]. exists lc. split; [assumption|].
+    edestruct call_body_typ as [Hret (lcb & Hvf & Hbt & Hrok)]; eauto.
+    simpl in Hret, Hrok. injection Hret as ->. destruct Hrok as [Hr Hna].
+    eapply T_RETFRAME; eauto using TG_ASSIGN_L.
+  - (* T_ASSIGNCALL_G: x <- f(args), x global *)
+    inversion H6; subst.
+    split; [assumption|]. exists lc. split; [assumption|].
+    edestruct call_body_typ as [Hret (lcb & Hvf & Hbt & Hrok)]; eauto.
+    simpl in Hret, Hrok. injection Hret as ->. destruct Hrok as [Hr Hna].
+    eapply T_RETFRAME; eauto using TG_ASSIGN_G.
+  - (* T_DECLCALL: var x <- f(args) *)
+    inversion H5; subst.
+    split; [assumption|]. exists lc. split; [assumption|].
+    edestruct call_body_typ as [Hret (lcb & Hvf & Hbt & Hrok)]; eauto.
+    simpl in Hret, Hrok. injection Hret as ->. destruct Hrok as [Hr Hna].
+    eapply T_RETFRAME; eauto using TG_DECL.
+  - (* T_BIND: class n gets a new binding (c, f) for sig *)
+    inversion H5; subst.
+    split.
+    + eapply world_store_typ_replace; eauto.
+      eapply class_store_typ_bind; eauto using world_lookup_eq.
+    + exists lc. split; [assumption | apply T_PASS].
+  - (* T_EMIT: run the bound methods, then the woken bodies *)
+    inversion H4; subst.
+    match goal with
+    | Hc : nth_error _ c = Some ?cs, Hmf : method_frames _ _ _ = Some _ |- _ =>
+        assert (Hcls : class_store_typ W cs gc) by (eapply world_lookup_eq; eauto)
+    end.
+    pose proof Hcls as (_ & _ & _ & _ & _ & Hbinds & _ & Hwait).
+    split.
+    + eapply world_store_typ_replace; eauto. apply class_store_typ_clear. exact Hcls.
+    + exists lc. split; [assumption|]. eapply T_SEQ.
+      * (* each bound method takes parameters of the signal's types tys *)
+        eapply method_frames_typ with (tys := tys).
+        -- exact H.
+        -- eapply exprs_preservation; eauto.
+        -- intros cm m Hin. eapply Hbinds; [exact H1 | exact Hin].
+        -- eassumption.
+      * apply waiting_frames_typ. intros. eapply Hwait; eauto.
+  - (* T_ENDSCOPE *)
+    inversion H2; subst.
+    split; [assumption|]. exists (remove_varl xs lc).
+    split; [apply local_store_typ_remove; assumption | apply T_PASS].
+  - (* T_FRAME *)
+    inversion H3; subst.
+    + (* S_Frame: the body steps, in the context of class cf *)
+      edestruct IHstmt_typ as [Hw' (lnew & Hl & Ht)]; eauto.
+      split; [exact Hw'|]. exists lc. split; [assumption|].
+      eapply T_FRAME; eauto.
+    + (* S_FrameDone *)
+      split; [assumption|]. exists lc. split; [assumption | apply T_PASS].
+    + (* S_FrameAwait: the continuation is stored in class n *)
+      match goal with Hh : head_await s = Some _ |- _ =>
+        destruct (head_await_class _ _ _ _ _ _ _ _ H1 Hh) as [gcn Hgcn] end.
+      split.
+      * eapply world_store_typ_replace; eauto.
+        eapply class_store_typ_waiting; eauto using world_lookup_eq, head_await_typ.
+      * exists lc. split; [assumption | apply T_PASS].
+  - (* T_RETFRAME *)
+    inversion H7; subst.
+    + (* S_RetFrame: the body steps *)
+      edestruct IHstmt_typ as [Hw' (lnew & Hl & Ht)]; eauto.
+      split; [exact Hw'|]. exists lc. split; [assumption|].
+      eapply T_RETFRAME; eauto using na_step.
+    + (* S_RetDone: the body is finished, its return value goes to the target *)
+      inversion H2; subst.
+      match goal with Hvr : valf r = Some ?v0 |- _ =>
+        assert (Hv0 : value_typing v0 t) by (destruct H1 as [_ Hty]; eapply Hty; eauto) end.
+      split; [assumption|]. exists lc. split; [assumption|].
+      inversion H5; subst; simpl.
+      * eapply T_ASSIGN_L; eauto using value_to_expr_typ.
+      * eapply T_ASSIGN_G; eauto using value_to_expr_typ.
+      * eapply T_VARDECL; eauto using value_to_expr_typ.
+Qed.
 
+(* ------------------------------------------------------------------ *)
+(* Preservation and soundness for whole configurations (pstep)          *)
+(* ------------------------------------------------------------------ *)
 
+(* A local store matching the empty value store is the empty context *)
+Lemma local_store_typ_empty : forall lc,
+  local_store_typ Valuation.empty lc ->
+  lc = Valuation.empty.
+Proof.
+  intros lc [Hdom _]. apply functional_extensionality. intro x.
+  destruct (lc x) as [t|] eqn:E; [|reflexivity].
+  (* x is not in the empty store, so not in lc either *)
+  assert (Hx : Valuation.empty x = @None value) by reflexivity.
+  apply Hdom in Hx. congruence.
+Qed.
+
+(* The empty store matches the empty context *)
+Lemma local_store_typ_empty_empty :
+  local_store_typ Valuation.empty Valuation.empty.
+Proof.
+  split.
+  - intro. split; intro; reflexivity.
+  - intros. discriminate.
+Qed.
+
+(* A step of top-level code gives top-level code *)
+Lemma top_code_step : forall s w c val w' val' s',
+  top_code s ->
+  step w c val s w' val' s' ->
+  top_code s'.
+Proof.
+  intros s w c val w' val' s' Htc Hs. revert w val w' val' s' Hs.
+  induction Htc; intros w val w' val' s' Hs; inversion Hs; subst;
+  try constructor; eauto.
+Qed.
+
+(* An optional ready / process body of class i is typed in class i,
+   from the empty local context *)
+Definition opt_body_typ (W : world_c) (i : nat) (o : option stmt) : Prop :=
+  forall b, o = Some b -> exists lc', stmt_typ W i Valuation.empty b lc'.
+
+(* The bodies of classes i, i+1, ... (same shape as class_frames) *)
+Fixpoint bodies_typ (W : world_c) (i : nat) (bs : list (option stmt)) : Prop :=
+  match bs with
+  | nil => True
+  | b :: bs' => opt_body_typ W i b /\ bodies_typ W (S i) bs'
+  end.
+
+Lemma class_frames_top_code : forall i bs,
+  top_code (class_frames i bs).
+Proof.
+  intros i bs. revert i. induction bs as [|b bs IH]; intros i; simpl.
+  - constructor.
+  - constructor; [constructor | apply IH].
+Qed.
+
+Lemma class_frames_typ : forall W i bs c lc,
+  bodies_typ W i bs ->
+  stmt_typ W c lc (class_frames i bs) lc.
+Proof.
+  intros W i bs. revert i. induction bs as [|b bs IH]; intros i c lc Hbs; simpl.
+  - apply T_PASS.
+  - destruct Hbs as [Hb Hbs].
+    apply T_SEQ with (lc1 := lc); [| apply IH; exact Hbs].
+    (* frame i empty b: the body is typed in class i from the empty context *)
+    destruct b as [b|]; simpl.
+    + destruct (Hb b eq_refl) as [lc' Ht].
+      eapply T_FRAME; [apply local_store_typ_empty_empty | exact Ht].
+    + eapply T_FRAME; [apply local_store_typ_empty_empty | apply T_PASS].
+Qed.
+
+(* The processes must be well typed: P_NextFrame starts running them *)
 Theorem Process_Preservation : forall processes W cfg cfg',
+  bodies_typ W 0 processes ->
   config_typ W cfg ->
   pstep processes cfg cfg' ->
   config_typ W cfg'.
 Proof.
-  Admitted.
+  intros processes W cfg cfg' Hps [Hw [Htc [lc' Ht]]] Hstep.
+  inversion Hstep; subst; simpl in *.
+  - (* P_Step: statement preservation, with the empty outer store *)
+    match goal with Hs : step _ _ _ _ _ _ _ |- _ =>
+      destruct (Statement_Preservation _ _ _ _ _ _ _ _ _ _
+                  Hw local_store_typ_empty_empty Ht Hs) as [Hw' (lnew & Hl & Ht')];
+      apply local_store_typ_empty in Hl; subst lnew;
+      split; [exact Hw' | split; [eapply top_code_step; eauto | eauto]]
+    end.
+  - (* P_NextFrame: the processes start running *)
+    split; [exact Hw|]. split; [apply class_frames_top_code|].
+    exists Valuation.empty. apply class_frames_typ. exact Hps.
+Qed.
 
-
-  (*If a well typed config steps to a config that cannot step further, then this new config is a "value" (pass with no more frames) and is also well typed*)
-Theorem Program_Soundness : forall processes W cfg cfg' cfg'',
-  config_typ W cfg -> 
+Lemma Process_Preservation_multi : forall processes W cfg cfg',
+  bodies_typ W 0 processes ->
+  config_typ W cfg ->
   pmulti processes cfg cfg' ->
-  (pstep processes cfg' cfg'' -> False) ->
-  (c_code cfg' = pass /\ c_frames cfg' = 0)
-  /\ config_typ W cfg'.
+  config_typ W cfg'.
 Proof.
-  Admitted.
+  intros processes W cfg cfg' Hps Hc Hm. revert Hc.
+  induction Hm; intros Hc; [exact Hc|].
+  apply IHHm. eapply Process_Preservation; eauto.
+Qed.
+
+(* Any configuration reachable from a well-typed one is finished or can step *)
+Theorem Program_Safety : forall processes W cfg cfg',
+  bodies_typ W 0 processes ->
+  config_typ W cfg ->
+  pmulti processes cfg cfg' ->
+  (c_code cfg' = pass /\ c_frames cfg' = 0)
+  \/ exists cfg'', pstep processes cfg' cfg''.
+Proof.
+  intros processes W cfg cfg' Hps Hc Hm.
+  apply (Process_Progress processes W).
+  eapply Process_Preservation_multi; eauto.
+Qed.
+
+(* Same thing, stated as: a reachable configuration that cannot step is
+   finished (and well typed). cfg'' must be quantified inside the
+   hypothesis: "cannot step to any configuration". *)
+Theorem Program_Soundness : forall processes W cfg cfg',
+  bodies_typ W 0 processes ->
+  config_typ W cfg ->
+  pmulti processes cfg cfg' ->
+  (forall cfg'', ~ pstep processes cfg' cfg'') ->
+  (c_code cfg' = pass /\ c_frames cfg' = 0) /\ config_typ W cfg'.
+Proof.
+  intros processes W cfg cfg' Hps Hc Hm Hstuck.
+  assert (Hc' : config_typ W cfg') by (eapply Process_Preservation_multi; eauto).
+  split; [|exact Hc'].
+  destruct (Process_Progress processes W cfg' Hc') as [Hdone | [cfg'' Hs]].
+  - exact Hdone.
+  - exfalso. exact (Hstuck cfg'' Hs).
+Qed.
+
+
+(* ------------------------------------------------------------------ *)
+(* Initialization: a well-typed program always initializes, into a     *)
+(* well-typed world, with well-typed ready / process bodies             *)
+(* ------------------------------------------------------------------ *)
+
+(* class_store_typ for a class whose index i is known: method bodies are
+   typed in class i. During init the context gc is only partly built (it is
+   not yet in W), so class_store_typ, which types bodies in every class c
+   with nth_error W c = Some gc, would say nothing. *)
+Definition class_store_typ_at (W : world_c) (i : nat) (cs : class_state) (gc : global_c) : Prop :=
+    local_store_typ (global_store cs) (varsc_store gc)
+    /\ (forall f, method_store cs f = None <-> methc_store gc f = None)
+    /\ (forall f params ret body typs p,
+          method_store cs f = Some (params, ret, body) ->
+          methc_store gc f = Some (typs, p) ->
+          length params = length typs /\ ret = option_map fst p)
+    /\ (forall sig, signal_store cs sig = None <-> sigc_store gc sig = None)
+    /\ (forall sig params typs,
+          signal_store cs sig = Some params ->
+          sigc_store gc sig = Some typs ->
+          length params = length typs)
+    /\ (forall sig typs classn meth,
+          sigc_store gc sig = Some typs ->
+          In (classn, meth) (list_or_nil (signal_bindings cs sig)) ->
+          exists gcn p, nth_error W classn = Some gcn /\ methc_store gcn meth = Some (typs, p))
+    /\ (forall f params ret body typs p,
+          method_store cs f = Some (params, ret, body) ->
+          methc_store gc f = Some (typs, p) ->
+          exists lcb, stmt_typ W i (params_ctx (combine params typs)) body lcb /\ retok p lcb body)
+    /\ (forall sig ck k valk,
+          In (ck, k, valk) (list_or_nil (waiting_bodies cs sig)) ->
+          exists lck lck', local_store_typ valk lck /\ stmt_typ W ck lck k lck').
+
+(* Typing only depends on the class index through its context *)
+Lemma stmt_typ_class_irrel : forall W c c' lc s lc',
+  stmt_typ W c lc s lc' ->
+  nth_error W c = nth_error W c' ->
+  stmt_typ W c' lc s lc'.
+Proof.
+Admitted.
+
+Lemma class_store_typ_at_typ : forall W i cs gc,
+  nth_error W i = Some gc ->
+  class_store_typ_at W i cs gc ->
+  class_store_typ W cs gc.
+Proof.
+Admitted.
+
+Lemma class_store_typ_at_empty : forall W i,
+  class_store_typ_at W i empty_cs empty_global_c.
+Proof.
+Admitted.
+
+(* init stores map fst ps, the context stores map snd ps *)
+Lemma combine_fst_snd : forall (ps : list (String.string * typ)),
+  combine (map fst ps) (map snd ps) = ps.
+Proof.
+Admitted.
+
+(* expr_progress only needs the global store to be typed (class variable
+   initializers are evaluated while the class is being built) *)
+Lemma expr_progress_globals : forall cs gc val lc e t,
+  local_store_typ (global_store cs) (varsc_store gc) ->
+  local_store_typ val lc ->
+  expr_typ gc lc e t ->
+  exists v, eval_expr cs val e v /\ value_typing v t.
+Proof.
+Admitted.
+
+(* One class. At most one ready / process: merge_opt never fails *)
+Lemma init_typ : forall W i gc t gc' cs,
+  toplvl_typ W i gc t gc' ->
+  class_store_typ_at W i cs gc ->
+  nb_ready t <= 1 ->
+  nb_prog t <= 1 ->
+  exists cs' r p,
+    init cs t cs' r p
+    /\ class_store_typ_at W i cs' gc'
+    /\ (r = None <-> nb_ready t = 0)
+    /\ (p = None <-> nb_prog t = 0)
+    /\ opt_body_typ W i r
+    /\ opt_body_typ W i p.
+Proof.
+Admitted.
+
+(* Classes i, i+1, ... ; gcs are the contexts of W from index i *)
+Lemma init_all_typ : forall W i ts gcs,
+  classes_typ W i ts gcs ->
+  skipn i W = gcs ->
+  exists w readys processes,
+    init_all ts w readys processes
+    /\ Forall2 (class_store_typ W) w gcs
+    /\ bodies_typ W i readys
+    /\ bodies_typ W i processes.
+Proof.
+Admitted.
+
+(* The initial configuration of a well-typed program is well typed *)
+Lemma initial_config_typ : forall W w readys n,
+  world_store_typ w W ->
+  bodies_typ W 0 readys ->
+  config_typ W {| c_world := w; c_code := class_frames 0 readys; c_frames := n |}.
+Proof.
+Admitted.
+
+
+ (*Ultimate goal: a well_typed program always finihes initialization, 
+ and any state reached is either finished or can take a step*)
+Theorem GDS_type_soundness : forall ts n,
+  prog_ok ts ->
+  exists w readys processes,
+    init_all ts w readys processes /\
+    forall cfg',
+      pmulti processes {| c_world := w; c_code := class_frames 0 readys; c_frames := n |} cfg' ->
+      (c_code cfg' = pass /\ c_frames cfg' = 0)
+      \/ exists cfg'', pstep processes cfg' cfg''.
+Proof.
+Admitted.
     
 
