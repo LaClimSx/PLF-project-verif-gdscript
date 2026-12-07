@@ -367,7 +367,9 @@ Proof.
     * destruct H2 as [w' [v' [st' H2]]]. 
     assert (Hv : v' = Valuation.empty). { apply (top_code_step_val c_code c_world 0 Valuation.empty w' v' st' H0 H2). }
     subst. right. eexists. apply P_Step. eauto. 
-Qed.
+Qed.   
+
+
 
 (* Preservation *)
 (* If ⊢ e: τ and e → e′ then ⊢ e ′: τ .*)
@@ -616,3 +618,24 @@ Proof.
       eapply exprs_preservation; eauto.
     * eauto.
    Admitted.
+
+
+Theorem Program_Preservation : forall processes W cfg cfg',
+  config_typ W cfg ->
+  pstep processes cfg cfg' ->
+  config_typ W cfg'.
+Proof.
+  Admitted.
+
+
+  (*If a well typed config steps to a config that cannot step further, then this new config is a "value" (pass with no more frames) and is also well typed*)
+Theorem Program_Soundness : forall processes W cfg cfg' cfg'',
+  config_typ W cfg -> 
+  pmulti processes cfg cfg' ->
+  (pstep processes cfg' cfg'' -> False) ->
+  (c_code cfg' = pass /\ c_frames cfg' = 0)
+  /\ config_typ W cfg'.
+Proof.
+  Admitted.
+    
+
