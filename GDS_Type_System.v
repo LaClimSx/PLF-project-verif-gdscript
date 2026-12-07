@@ -53,7 +53,9 @@ Inductive optype: BinopName -> typ -> typ -> typ -> Prop :=
   | Op_Plus: optype Plus TNat TNat TNat  
   | Op_Minus: optype Minus TNat TNat TNat  
   | Op_Modulo: optype Modulo TNat TNat TNat 
-  .
+  | Op_BoolAnd: optype BoolAnd TBool TBool TBool
+  | Op_BoolOr: optype BoolOr TBool TBool TBool
+.
 
 (* Link optype and interp_binop *)
 Lemma op_requirement :

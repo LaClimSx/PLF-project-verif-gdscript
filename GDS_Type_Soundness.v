@@ -1,4 +1,4 @@
-Require Import Type_System.
+Require Import GDS_Type_System.
 Require Import GDS_Inductive.
 From Stdlib Require Import List.
 From Stdlib Require Import FunctionalExtensionality.
@@ -346,7 +346,8 @@ Definition config_typ (W : world_c) (cfg : config) : Prop :=
   /\ top_code (c_code cfg)
   /\ exists lc', stmt_typ W 0 Valuation.empty (c_code cfg) lc'.
 
-Theorem Program_Progress : forall processes W cfg,
+
+Theorem Process_Progress : forall processes W cfg,
   config_typ W cfg ->
   (c_code cfg = pass /\ c_frames cfg = 0)
   \/ exists cfg', pstep processes cfg cfg'.
@@ -368,7 +369,6 @@ Proof.
     assert (Hv : v' = Valuation.empty). { apply (top_code_step_val c_code c_world 0 Valuation.empty w' v' st' H0 H2). }
     subst. right. eexists. apply P_Step. eauto. 
 Qed.   
-
 
 
 (* Preservation *)
@@ -620,7 +620,7 @@ Proof.
    Admitted.
 
 
-Theorem Program_Preservation : forall processes W cfg cfg',
+Theorem Process_Preservation : forall processes W cfg cfg',
   config_typ W cfg ->
   pstep processes cfg cfg' ->
   config_typ W cfg'.

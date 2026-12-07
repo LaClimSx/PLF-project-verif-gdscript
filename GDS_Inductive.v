@@ -20,7 +20,9 @@ Inductive BinopName :=
 | Divide 
 | Plus 
 | Minus 
-| Modulo.
+| Modulo
+| BoolAnd
+| BoolOr.
 
 Inductive expr :=
 | nConst : nat -> expr
@@ -51,6 +53,8 @@ Definition interp_binop (b: BinopName) (v1 v2: value) : option value :=
     | ShiftLeft, Nat n1, Nat n2 => Some (Nat (Nat.shiftl n1 n2))
     | ShiftRight, Nat n1, Nat n2 => Some (Nat (Nat.shiftr n1 n2))
     | Modulo, Nat n1, Nat n2 => Some (Nat (Nat.modulo n1 n2))
+    | BoolAnd, Bool b1, Bool b2 => Some (Bool (b1 && b2))
+    | BoolOr, Bool b1, Bool b2 => Some (Bool (b1 || b2))
     | _, _, _ => None
   end.
 
@@ -527,6 +531,7 @@ Definition merge_opt (o1 o2 : option stmt) : option (option stmt) :=
   | None, None => Some None
   end.
 
+(* From class state and a top-level statement (a class definition), give a new class state and the declarations for ready and process. *)
 Inductive init : class_state -> topLvl -> class_state -> option stmt -> option stmt -> Prop :=
 | I_Skip : forall cs,
     init cs skip cs None None
