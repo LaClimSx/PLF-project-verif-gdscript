@@ -3,3 +3,4 @@
 *.glob
 *.vok
 *.vos
+.lia.cache
