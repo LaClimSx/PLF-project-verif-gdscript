@@ -2,5 +2,6 @@ GDS_Inductive.v
 Valuation.v
 GDS_Solving.v
 GDS_Examples.v
+GDS_Examples_Long.v
 GDS_Type_System.v
 GDS_Type_Soundness.v

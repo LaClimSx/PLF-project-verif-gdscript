@@ -14,11 +14,18 @@ With Rocq 9.1.0 installed, you can compile the project by running the following 
 make rocq
 ```
 
+The longer examples of `GDS_Examples_Long.v` take a few minutes to check, so they are compiled separately, after `make rocq`:
+
+```bash
+make long
+```
+
 ### Description of the files:
 - `Valuation.v`: Total and partial maps from strings, used for stores and typing contexts.
 - `GDS_Inductive.v`: Contains the inductive definitions of the syntax and semantics of the GDScript subset.
 - `GDS_Solving.v`: Contains tactics and lemmas to prove examples of GDScript programs.
 - `GDS_Examples.v`: Contains examples of GDScript programs and their proofs.
+- `GDS_Examples_Long.v`: Contains longer examples of whole programs with 3 or 4 classes, modelled on a small Godot game: an enemy, a player and a HUD; a timer, a coin spawner, a collector and a score label; a door opened by two pressure plates.
 - `GDS_Type_System.v`: Contains the type system: typing of values, operators, expressions, statements (including the runtime statements `frame`, `retFrame` and `endScope`), class declarations and whole programs (`prog_ok`).
 - `GDS_Type_Soundness.v`: Contains the proof of type soundness.
 

@@ -166,6 +166,7 @@ Example two_classes : exists w,
   /\ global_of w 0 "count" = None.
 Proof. eexists. split; [program_run | repeat split; reflexivity]. Qed.
 
+
 (* Same classes in the other order: the listener's process now runs before the
    emission of each frame, so "seen" lags one frame behind.
    The listener is class 0 and the emitter class 1, so the indices change. *)

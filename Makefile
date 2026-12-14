@@ -1,4 +1,4 @@
-.PHONY: rocq clean
+.PHONY: rocq long clean
 
 ROCQC=rocq compile
 
@@ -9,6 +9,10 @@ rocq:
 	$(ROCQC) GDS_Examples.v
 	$(ROCQC) GDS_Type_System.v
 	$(ROCQC) GDS_Type_Soundness.v
+
+# Longer examples (a few minutes): run after make rocq
+long:
+	$(ROCQC) GDS_Examples_Long.v
 
 
 
