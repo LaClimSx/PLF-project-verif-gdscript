@@ -5,3 +5,5 @@ GDS_Examples.v
 GDS_Examples_Long.v
 GDS_Type_System.v
 GDS_Type_Soundness.v
+GDS_Type_Solving.v
+GDS_Type_Examples.v

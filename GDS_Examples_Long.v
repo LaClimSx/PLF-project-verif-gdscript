@@ -184,3 +184,22 @@ Example door_plates : exists w,
   /\ global_of w 0 "is_open" = Some (Bool true)
   /\ global_of w 0 "opened_at" = Some (Nat 3).
 Proof. eexists. split; [program_run | repeat split; reflexivity]. Qed.
+
+
+(* The three programs are well typed, so they never get stuck, for any
+   number of frames (see GDS_Type_Examples.v)                            *)
+(*----------------------------------------------------------------------*)
+
+Require Import GDS_Type_System GDS_Type_Solving GDS_Type_Examples.
+
+Example enemy_player_hud_typed : prog_ok ([enemy; player; hud]).
+Proof. prog_ok_run. Qed.
+
+Example coins_typed : prog_ok ([timer; spawner; collector; score_label]).
+Proof. prog_ok_run. Qed.
+
+Example door_plates_typed : prog_ok ([door; plate_a; plate_b]).
+Proof. prog_ok_run. Qed.
+
+Example coins_never_stuck : forall n, ~ gets_stuck n ([timer; spawner; collector; score_label]).
+Proof. intro n. apply well_typed_not_stuck. exact coins_typed. Qed.

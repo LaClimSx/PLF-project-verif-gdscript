@@ -9,6 +9,8 @@ rocq:
 	$(ROCQC) GDS_Examples.v
 	$(ROCQC) GDS_Type_System.v
 	$(ROCQC) GDS_Type_Soundness.v
+	$(ROCQC) GDS_Type_Solving.v
+	$(ROCQC) GDS_Type_Examples.v
 
 # Longer examples (a few minutes): run after make rocq
 long:

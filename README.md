@@ -25,9 +25,11 @@ make long
 - `GDS_Inductive.v`: Contains the inductive definitions of the syntax and semantics of the GDScript subset.
 - `GDS_Solving.v`: Contains tactics and lemmas to prove examples of GDScript programs.
 - `GDS_Examples.v`: Contains examples of GDScript programs and their proofs.
-- `GDS_Examples_Long.v`: Contains longer examples of whole programs with 3 or 4 classes, modelled on a small Godot game: an enemy, a player and a HUD; a timer, a coin spawner, a collector and a score label; a door opened by two pressure plates.
+- `GDS_Examples_Long.v`: Contains longer examples of whole programs with 3 or 4 classes, modelled on a small Godot game: an enemy, a player and a HUD; a timer, a coin spawner, a collector and a score label; a door opened by two pressure plates. The end of the file proves that these programs are well typed.
 - `GDS_Type_System.v`: Contains the type system: typing of values, operators, expressions, statements (including the runtime statements `frame`, `retFrame` and `endScope`), class declarations and whole programs (`prog_ok`).
 - `GDS_Type_Soundness.v`: Contains the proof of type soundness.
+- `GDS_Type_Solving.v`: Contains a type inference function for expressions and tactics to prove that a program is well typed (`prog_ok_run`) or ill typed (`inv_typ`).
+- `GDS_Type_Examples.v`: Contains examples for the type system: well-typed programs, and ill-typed programs that also get stuck at runtime (see below).
 
 ## Type soundness
 The main theorem is `GDS_type_soundness` in `GDS_Type_Soundness.v`:
@@ -54,3 +56,20 @@ The proof is complete (no `Admitted`). Its only axiom is functional extensionali
 2. **Preservation of statements.** `Statement_Preservation`: a step of a well-typed statement gives a well-typed statement, a well-typed local store and a well-typed world. The world invariant `class_store_typ` relates each class state to its typing context, including method bodies, signal bindings and the bodies waiting for a signal. The helper lemmas cover each kind of step (calls, `await`, `bind`, `emit`, end of scope, frames and returns).
 3. **Preservation and safety of configurations.** `Process_Preservation` (with the hypothesis that the process bodies are well typed, `bodies_typ`), then `Program_Safety` and `Program_Soundness` for any number of steps.
 4. **Initialization.** `init_typ` and `init_all_typ`: a well-typed program initializes into a well-typed world, with well-typed `ready` and `process` bodies. They use `class_store_typ_at`, a variant of the world invariant for a class that is still being built. `initial_config_typ` and the parts above then give `GDS_type_soundness`.
+
+## Examples for the type system
+`GDS_Type_Examples.v` first proves `well_typed_not_stuck`, a consequence of `GDS_type_soundness`: a well-typed program never gets stuck (`gets_stuck`), for any number of frames. It then contains:
+
+- **Well-typed programs:** the whole programs of `GDS_Examples.v`, with what type soundness gives for them. The programs of `GDS_Examples_Long.v` are typed at the end of that file.
+- **Ill-typed programs:** six programs with typical mistakes. Each one is rejected by the type system, and each one really goes wrong when it runs:
+
+| Mistake | What happens at runtime |
+|---|---|
+| Adding a `bool` to a `nat` (`bad_add`) | The initialization of the class fails |
+| Assigning a `bool` to a `nat` variable (`bad_assign`) | The assignment runs (GDScript is dynamically typed); the program gets stuck when the variable is next used as a `nat` |
+| Calling a method with the wrong number of arguments (`bad_arity`) | The call is stuck |
+| Binding a method whose parameters do not match the signal's (`bad_bind`) | The binding runs; the emission of the signal is stuck |
+| A method with a return value that awaits (`bad_ret`) | The caller is stuck waiting for the value |
+| Using a local variable after the end of its block (`bad_scope`) | The assignment is stuck: the variable no longer exists |
+
+The last example shows that ill-typedness also follows from type soundness: `bad_ret` gets stuck, so by `well_typed_not_stuck` it cannot be well typed.
