@@ -25,7 +25,7 @@ make long
 - `GDS_Inductive.v`: Contains the inductive definitions of the syntax and semantics of the GDScript subset.
 - `GDS_Solving.v`: Contains tactics and lemmas to prove examples of GDScript programs.
 - `GDS_Examples.v`: Contains examples of GDScript programs and their proofs.
-- `GDS_Examples_Long.v`: Contains longer examples of whole programs with 3 or 4 classes, modelled on a small Godot game: an enemy, a player and a HUD; a timer, a coin spawner, a collector and a score label; a door opened by two pressure plates. The end of the file proves that these programs are well typed.
+- `GDS_Examples_Long.v`: Contains longer examples of whole programs with 3 or 4 classes, modelled on a small Godot game: an enemy, a player and a HUD; a timer, a coin spawner, a collector and a score label; a door opened by two pressure plates. The end of the file proves that these programs are well typed. This is what we consider our demo for this project.
 - `GDS_Type_System.v`: Contains the type system: typing of values, operators, expressions, statements (including the runtime statements `frame`, `retFrame` and `endScope`), class declarations and whole programs (`prog_ok`).
 - `GDS_Type_Soundness.v`: Contains the proof of type soundness.
 - `GDS_Type_Solving.v`: Contains a type inference function for expressions and tactics to prove that a program is well typed (`prog_ok_run`) or ill typed (`inv_typ`).
